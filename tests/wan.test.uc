@@ -51,6 +51,10 @@ assert_eq(strip_vlan(null), null, 'null dev');
 assert_eq(format_wan_label('wan', 1), 'WAN', 'single label');
 assert_eq(format_wan_label('wan1', 2), 'WAN1', 'multi label 1');
 assert_eq(format_wan_label('wan2', 2), 'WAN2', 'multi label 2');
+assert_eq(format_wan_label('cpe_4', 1, true), 'CPE', 'single cellular label');
+assert_eq(format_wan_label('cpe_4', 2, true, 1), 'CPE', 'cellular with wired peer keeps CPE');
+assert_eq(format_wan_label('cpe_4', 2, true, 2), 'CPE', 'multiple cellular strips _4 suffix');
+assert_eq(format_wan_label('cpe2_4', 2, true, 2), 'CPE2', 'multiple cellular label 2 strips _4');
 
 // 3. Single WAN + wan6 compatibility
 let single_dump = [
@@ -267,5 +271,62 @@ assert_eq(r_cpe_nocarrier.signature, 'wwan', '#60 only active wwan selected');
 
 let r_cpe_carrier = resolve_wans('auto', cpe_dump, zones_cpe, { carriers: { eth1: true } });
 assert_eq(r_cpe_carrier.total_count, 2, '#60 plugged-in down wan still reported');
+
+// 19. Cellular/CPE uplink detection & label (cpe + cpe_6 companions merge into cpe_4)
+let cpe4_dump = [
+	{ interface: 'lan', up: true, l3_device: 'br-lan', device: 'br-lan', proto: 'static', 'ipv4-address': [{ address: '192.168.1.1', mask: 24 }] },
+	{ interface: 'cpe', up: true, l3_device: 'eth1', device: 'eth1', proto: 'wwan' },
+	{ interface: 'cpe_4', up: true, l3_device: 'eth1', device: 'eth1', proto: 'dhcp', metric: 10, 'ipv4-address': [{ address: '10.135.15.155', mask: 8 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '10.0.0.1' }] },
+	{ interface: 'cpe_6', up: true, l3_device: 'eth1', device: 'eth1', proto: 'dhcpv6', 'ipv6-address': [{ address: '2409:8d5a:c64:374::1', mask: 64 }] }
+];
+let zones_cpe4 = [
+	{ name: 'lan', network: ['lan'] },
+	{ name: 'wan', network: ['cpe'] }
+];
+let r_cpe4 = resolve_wans('auto', cpe4_dump, zones_cpe4);
+assert_eq(r_cpe4.total_count, 1, 'CPE companions merge into single WAN');
+assert_eq(r_cpe4.signature, 'cpe_4', 'CPE selects cpe_4');
+assert_eq(r_cpe4.wans[0].label, 'CPE', 'CPE single label');
+assert_eq(r_cpe4.wans[0].cellular, true, 'CPE cellular flag');
+assert_eq(r_cpe4.wans[0].ipv6_addr, '2409:8d5a:c64:374::1', 'cpe_6 IPv6 paired');
+
+let cpe4_multi_dump = [
+	{ interface: 'lan', up: true, l3_device: 'br-lan', device: 'br-lan', proto: 'static', 'ipv4-address': [{ address: '192.168.1.1', mask: 24 }] },
+	{ interface: 'cpe', up: true, l3_device: 'eth1', device: 'eth1', proto: 'wwan' },
+	{ interface: 'cpe_4', up: true, l3_device: 'eth1', device: 'eth1', proto: 'dhcp', metric: 10, 'ipv4-address': [{ address: '10.135.15.155', mask: 8 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '10.0.0.1' }] },
+	{ interface: 'cpe_6', up: true, l3_device: 'eth1', device: 'eth1', proto: 'dhcpv6', 'ipv6-address': [{ address: '2409:8d5a:c64:374::1', mask: 64 }] },
+	{ interface: 'wan', up: true, l3_device: 'eth0', device: 'eth0', proto: 'dhcp', metric: 20, 'ipv4-address': [{ address: '192.168.10.2', mask: 24 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '192.168.10.1' }] }
+];
+let zones_mixed = [
+	{ name: 'lan', network: ['lan'] },
+	{ name: 'wan', network: ['wan', 'cpe'] }
+];
+let r_mixed = resolve_wans('auto', cpe4_multi_dump, zones_mixed);
+assert_eq(r_mixed.total_count, 2, 'mixed wired+cpe count');
+assert_eq(r_mixed.signature, 'cpe_4,wan', 'mixed sorted by metric');
+assert_eq(r_mixed.wans[0].label, 'CPE', 'mixed CPE label');
+assert_eq(r_mixed.wans[0].cellular, true, 'mixed CPE flag');
+assert_eq(r_mixed.wans[1].label, 'WAN', 'mixed wired label');
+assert_eq(r_mixed.wans[1].cellular, false, 'mixed wired flag');
+
+// 20. Two cellular modules keep distinct labels instead of duplicate CPE
+let two_modem_dump = [
+	{ interface: 'lan', up: true, l3_device: 'br-lan', device: 'br-lan', proto: 'static', 'ipv4-address': [{ address: '192.168.1.1', mask: 24 }] },
+	{ interface: 'cpe', up: true, l3_device: 'eth1', device: 'eth1', proto: 'wwan' },
+	{ interface: 'cpe_4', up: true, l3_device: 'eth1', device: 'eth1', proto: 'dhcp', metric: 10, 'ipv4-address': [{ address: '10.135.15.155', mask: 8 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '10.0.0.1' }] },
+	{ interface: 'cpe2', up: true, l3_device: 'eth2', device: 'eth2', proto: 'wwan' },
+	{ interface: 'cpe2_4', up: true, l3_device: 'eth2', device: 'eth2', proto: 'dhcp', metric: 20, 'ipv4-address': [{ address: '10.136.15.155', mask: 8 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '10.136.0.1' }] }
+];
+let zones_two_modems = [
+	{ name: 'lan', network: ['lan'] },
+	{ name: 'wan', network: ['cpe', 'cpe2'] }
+];
+let r_two_modems = resolve_wans('auto', two_modem_dump, zones_two_modems);
+assert_eq(r_two_modems.total_count, 2, 'two cellular modules count');
+assert_eq(r_two_modems.signature, 'cpe_4,cpe2_4', 'two cellular signature');
+assert_eq(r_two_modems.wans[0].label, 'CPE', 'first cellular strips _4 label');
+assert_eq(r_two_modems.wans[1].label, 'CPE2', 'second cellular strips _4 label');
+assert_eq(r_two_modems.wans[0].cellular, true, 'first cellular flag');
+assert_eq(r_two_modems.wans[1].cellular, true, 'second cellular flag');
 
 print('ALL_WAN_UC_TESTS_PASSED\n');

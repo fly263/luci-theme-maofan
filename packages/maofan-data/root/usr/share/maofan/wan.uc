@@ -60,6 +60,34 @@ function strip_vlan(dev) {
 	return dot >= 0 ? substr(dev, 0, dot) : dev;
 }
 
+function is_cellular_proto(proto) {
+	return !!match(lc('' + (proto ?? '')), /^(wwan|qmi|mbim|ncm|3g|lte|gobinet|modemmanager)$/);
+}
+
+// Detect a cellular/CPE uplink so the dashboard can label it "CPE" instead of
+// a wired "WAN" (e.g. cpe_4 is a dhcp child sharing eth1 with the wwan parent cpe).
+function is_cellular_wan(name, st, dump_list) {
+	if (!st)
+		return false;
+	let n = lc('' + (name ?? ''));
+	if (is_cellular_proto(st.proto) || match(n, /^(cpe|cellular|wwan|modem|4g|5g|lte)([_-].*)?$/))
+		return true;
+	let dev = type(st.device) == 'string' && length(st.device) ? st.device : null;
+	let l3 = type(st.l3_device) == 'string' && length(st.l3_device) ? st.l3_device : null;
+	for (let item in (dump_list ?? [])) {
+		if (!item || item.interface == name || !is_cellular_proto(item.proto))
+			continue;
+		let idev = type(item.device) == 'string' && length(item.device) ? item.device : null;
+		let il3 = type(item.l3_device) == 'string' && length(item.l3_device) ? item.l3_device : null;
+		if ((dev && idev && (dev == idev || strip_vlan(dev) == strip_vlan(idev))) ||
+		    (dev && il3 && dev == il3) ||
+		    (l3 && idev && l3 == idev) ||
+		    (l3 && il3 && l3 == il3))
+			return true;
+	}
+	return false;
+}
+
 function extract_gateway(st) {
 	for (let r in (st?.route ?? [])) {
 		if (r?.target == '0.0.0.0' && r?.mask == 0 && type(r?.nexthop) == 'string' && length(r.nexthop))
@@ -177,7 +205,22 @@ function extract_ipv6(st, st6_list, kernel_v6_addr, lan_pd_fallback) {
 	return { ipv6, ipv6_addr, ipv6_prefix };
 }
 
-function format_wan_label(name, total_count) {
+function strip_v4_suffix(name) {
+	let s = '' + (name ?? '');
+	if (match(s, /[_-]4$/))
+		return substr(s, 0, length(s) - 2);
+	return s;
+}
+
+function format_wan_label(name, total_count, cellular, cellular_count) {
+	if (cellular) {
+		// Multiple cellular uplinks need distinct labels (e.g. CPE / CPE2);
+		// drop the IPv4 child suffix ("cpe_4" -> "cpe") and collapse a sole
+		// cellular WAN to the generic "CPE".
+		if ((cellular_count ?? 1) > 1)
+			return uc(strip_v4_suffix(name));
+		return 'CPE';
+	}
 	if (total_count <= 1)
 		return 'WAN';
 	return uc(name);
@@ -516,6 +559,16 @@ function resolve_wans(cfg_wan, dump_list, fw_zones, opts) {
 	let primary = null;
 	let up_dev_seen = {};
 	let up_devices = [];
+	let cellular_names = {};
+	let cellular_count = 0;
+
+	for (let name in selected_names) {
+		let entry_role = (role == 'lan' || name == 'lan') ? 'lan' : 'wan';
+		if (entry_role == 'wan' && is_cellular_wan(name, by_name[name] ?? {}, list)) {
+			cellular_names[name] = true;
+			cellular_count++;
+		}
+	}
 
 	for (let name in selected_names) {
 		let st = by_name[name] ?? {};
@@ -533,14 +586,16 @@ function resolve_wans(cfg_wan, dump_list, fw_zones, opts) {
 		if (!gw && entry_role == 'lan' && type(sys_gw) == 'string' && length(sys_gw))
 			gw = sys_gw;
 		let entry_bypass = (entry_role == 'lan' && gw != null);
+		let entry_cellular = (entry_role == 'wan' && !!cellular_names[name]);
 		let k_v6 = (is_up && dev && kernel_v6_map[dev]) ? kernel_v6_map[dev] : null;
 		let pd_fb = (is_up && total_count <= 1) ? lan_public_pd : null;
 		let v6 = extract_ipv6(st, st6_list, k_v6, pd_fb);
 		let entry = {
 			name: name,
-			label: entry_role == 'lan' ? 'LAN' : format_wan_label(name, total_count),
+			label: entry_role == 'lan' ? 'LAN' : format_wan_label(name, total_count, entry_cellular, cellular_count),
 			role: entry_role,
 			bypass: entry_bypass,
+			cellular: entry_cellular,
 			up: st.up != null ? is_up : null,
 			uptime: type(st.uptime) == 'int' ? st.uptime : null,
 			device: dev,

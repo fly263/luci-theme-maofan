@@ -1968,8 +1968,10 @@ function mount(root, api) {
 			return { card: c, numEl: numEl, unitEl: unitEl, noteEl: noteEl };
 		}
 
-		var downCard = makeRateCard('下载速率', 'down', 'mf-down', 'WAN 实际接收速率');
-		var upCard = makeRateCard('上传速率', 'up', 'mf-up', 'WAN 实际发送速率');
+		// First-paint placeholders only; every render overwrites the notes with
+		// uplink.rxNote/txNote ("CPE/WAN 实际接收速率") following the active uplink role.
+		var downCard = makeRateCard('下载速率', 'down', 'mf-down', '实际接收速率');
+		var upCard = makeRateCard('上传速率', 'up', 'mf-up', '实际发送速率');
 
 		// Connections KPI card (clickable to open live connections monitor)
 		var connCard = el('section', 'mf-card mf-kpi mf-kpi-clickable');
@@ -2100,7 +2102,9 @@ function mount(root, api) {
 			var rowEl = add(el('div', 'mf-row'), [labelEl, valEl]);
 			return { row: rowEl, labelEl: labelEl, valEl: valEl };
 		}
-		var wanIpRow = makeInfoRow('WAN IPv4');
+		// Placeholder label; every render sets ui.wanIpLabel to uplink.ipLabel
+		// ("CPE IPv4"/"WAN IPv4") following the active uplink role.
+		var wanIpRow = makeInfoRow('IPv4');
 		var pubIpRow = makeInfoRow('公网 IPv4');
 		var gwRow = makeInfoRow('默认网关');
 		var gwLatPill = el('span', 'mf-badge-sm muted mf-gw-lat-pill', '—');
@@ -2903,7 +2907,7 @@ function mount(root, api) {
 			statusWanText = uplink.status;
 		}
 		setText(ui.statusWanText, statusWanText);
-		setText(ui.wanIpLabel, isMultiWan ? 'WAN IPv4' : uplink.ipLabel);
+		setText(ui.wanIpLabel, uplink.ipLabel);
 		setText(ui.natTitleEl, isMultiWan ? 'NAT 类型' : uplink.natTitle);
 		setText(ui.statusDevText, (s.clients || []).length + ' 台在线客户端');
 		setText(ui.statusUptimeText, '已运行 ' + formatUptime(s.uptime));

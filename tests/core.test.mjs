@@ -43,6 +43,18 @@ assert.equal(bypass.natTitle, '上游 NAT');
 assert.equal(bypass.natNote, '上游');
 assert.equal(core.uplink({ role: 'lan', up: true }).status, 'LAN 已连接');
 assert.equal(core.uplink({ role: 'lan', up: false }).status, 'LAN 未连接');
+// Cellular/CPE uplink is labelled "CPE" instead of wired "WAN"
+const cpe = core.uplink({ role: 'wan', cellular: true, up: true, ip: '10.135.15.155' });
+assert.equal(cpe.name, 'CPE');
+assert.equal(cpe.status, '网络正常');
+assert.equal(cpe.rxNote, 'CPE 实际接收速率');
+assert.equal(cpe.txNote, 'CPE 实际发送速率');
+assert.equal(cpe.ipLabel, 'CPE IPv4');
+assert.equal(cpe.natNote, 'CPE');
+assert.equal(core.uplink({ role: 'wan', cellular: true, up: false }).status, 'CPE 未连接');
+assert.equal(core.ipStatus({ role: 'wan', cellular: true, up: false }, null, 110).text, 'CPE IPv4 未连接');
+// Bypass (LAN) still takes precedence over the cellular flag
+assert.equal(core.uplink({ role: 'lan', cellular: true, bypass: true, up: true }).name, 'LAN');
 
 assert.equal(core.delta(10, 20, 3), null);
 assert.equal(core.delta(20, 10, 0), null);
