@@ -967,6 +967,8 @@ function collect_ports(wans, lan_status, uplink_role, pon_status) {
 	};
 
 	let is_cellular_wan = (w) => {
+		if (w?.cellular)
+			return true;
 		let pr = lc(trim('' + (w?.proto ?? w?.status?.proto ?? '')));
 		if (CELLULAR_PROTOS[pr])
 			return true;
